@@ -1,0 +1,5 @@
+model,best_params,cv_roc_auc
+LogisticRegression,"{""classifier__C"": 100, ""classifier__class_weight"": ""balanced"", ""classifier__solver"": ""lbfgs""}",0.7264230764175764
+RandomForest,"{""max_depth"": 10, ""max_features"": ""sqrt"", ""min_samples_leaf"": 4, ""min_samples_split"": 2, ""n_estimators"": 300}",0.782015715864783
+XGBoost,"{""colsample_bytree"": 0.85, ""learning_rate"": 0.03, ""max_depth"": 5, ""min_child_weight"": 1, ""n_estimators"": 250, ""reg_lambda"": 5, ""subsample"": 0.7}",0.7854452987818618
+LightGBM,"{""colsample_bytree"": 0.85, ""learning_rate"": 0.01, ""max_depth"": 15, ""min_child_samples"": 30, ""n_estimators"": 500, ""num_leaves"": 31, ""reg_lambda"": 5, ""subsample"": 1.0}",0.7855877932166362
