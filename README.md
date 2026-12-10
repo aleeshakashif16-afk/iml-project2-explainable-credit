@@ -30,7 +30,10 @@ The dataset file is `data/UCI_Credit_Card.csv`. Its target column is `default.pa
 |-- data/
 |   `-- UCI_Credit_Card.csv
 |-- experiments/                # Model and explanation evaluation outputs
-|-- notebooks/                  # Notebook workspace
+|-- notebooks/
+|   |-- eda.ipynb               # Reproducible exploratory data analysis
+|   `-- figures/
+|       `-- eda_overview.png    # Generated report figure
 |-- src/
 |   |-- build_explainers.py
 |   |-- adv_experiments2.py
@@ -39,6 +42,7 @@ The dataset file is `data/UCI_Credit_Card.csv`. Its target column is `default.pa
 |   |-- explain.py
 |   |-- explain_interface.py
 |   |-- advanced_experiments.py
+|   |-- advanced_experiments3.py
 |   |-- save_train.py
 |   |-- sensitivity.py
 |   `-- train.py
@@ -68,6 +72,17 @@ python -m pip install -r requirements.txt
 ```
 
 Run the commands below from the repository root with this environment activated.
+
+## Run the EDA notebook
+
+The notebook uses the installed project packages and writes `notebooks/figures/eda_overview.png`. For interactive execution in VS Code, install the Jupyter kernel into the project environment (this is a local notebook tool, not an app/deployment dependency):
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+python -m pip install ipykernel
+```
+
+Open `notebooks/eda.ipynb` in VS Code, choose the project `.venv` Python 3.11 kernel, then select **Run All**. The notebook locates the dataset relative to the repository, uses the stratified seed-42 split, and saves the figure. The report's LaTeX source and its figure copy are kept outside the repository.
 
 ## Reproduce the project
 
@@ -99,7 +114,7 @@ python src/evaluate.py
 
 Reads the test split and saved explainers/model. Writes `experiments/explanation_eval.csv`, `experiments/explanation_summary.csv`, `experiments/case_analysis.csv`, and `experiments/lime_seed_stability.csv`.
 
-The project's main reproducibility seed is 42 (model search, split, and the 50-row explanation sample). The seed-stability analysis intentionally compares LIME seeds 0 through 4. The optional `python src/sensitivity.py` command runs additional LIME setting comparisons and writes `experiments/lime_sensitivity.csv`.
+The project's main reproducibility seed is 42 (model search, split, and the 30-row explanation sample). The seed-stability analysis intentionally compares LIME seeds 0 through 4. The optional `python src/sensitivity.py` command runs additional LIME setting comparisons and writes `experiments/lime_sensitivity.csv`.
 
 ## Isolated extended experiments
 
@@ -124,6 +139,24 @@ python src/adv_experiments2.py
 It checks duplicates and runs five-fold CV on the training split for feature ablations, category-cleaning alternatives, PAY-code one-hot encoding for logistic regression, and tree-model class weighting, using the existing best parameters. It also compares threshold rules chosen from out-of-fold training probabilities, then reports their holdout metrics, plus LIME stability and sample-count sensitivity on the existing stratified 10-row sample. CV models are temporary; the script never overwrites the app model or saved explainers.
 
 Outputs are appended to `experiments/adv2_*.csv` with a `run_id`; filter to one run when comparing results. The script selects the most recent `run_id` in `lime_multirow_stability_trials.csv` as its LIME sample source.
+
+## Additional uncertainty and model experiments
+
+Run the isolated follow-up suite from the repository root:
+
+```bash
+python src/advanced_experiments3.py
+```
+
+It verifies that the reconstructed seed-42 split matches the saved artifacts, then computes 5,000 paired, class-stratified bootstrap intervals for held-out test AUCs using fixed model settings. It also checks engineered feature groups with fixed-LightGBM five-fold CV, one exploratory MLP configuration, and a fixed-LightGBM learning curve. It does not rerun hyperparameter searches, alter the deployed model or explainers, or require deleting existing CSVs. New files are appended with a `run_id`; filter to one run when reviewing results.
+
+To make a separate, exploratory holdout comparison of the CV-best engineered LightGBM variant against the original model, run:
+
+```bash
+python src/evaluate_engineered_test.py
+```
+
+This verifies the saved split, refits the same LightGBM parameters on the training rows, and compares test metrics plus a paired, class-stratified AUC interval. The test split has already been used for earlier model evaluation, so treat this as exploratory evidence, not an independent confirmation. The script writes only `adv3_engineered_test_metrics.csv` and `adv3_engineered_test_auc_delta.csv`; it does not replace model or explainer artifacts.
 
 ## Run the app locally
 
@@ -174,6 +207,15 @@ Open the local URL printed by Streamlit (usually <http://localhost:8501>). The a
 | `experiments/adv2_lime_stability_metrics.csv` | Pairwise top-3 overlap and top-1 stability for the prior 10-row LIME seed run. |
 | `experiments/adv2_lime_num_samples.csv` | Per-row, per-seed LIME results at 1,000, 5,000, and 20,000 samples. |
 | `experiments/adv2_lime_num_samples_summary.csv` | Mean fidelity and feature stability by LIME sample count. |
+| `experiments/adv3_test_auc_bootstrap.csv` | Test AUC and 95% class-stratified bootstrap intervals per fixed model. |
+| `experiments/adv3_auc_pairwise_bootstrap.csv` | Paired bootstrap confidence intervals for test AUC differences. |
+| `experiments/adv3_test_model_metrics.csv` | Fixed-model held-out metrics used alongside the bootstrap. |
+| `experiments/adv3_test_predictions.csv` | Held-out probabilities used to reproduce the bootstrap calculations. |
+| `experiments/adv3_feature_engineering.csv` | Five-fold CV results for fixed-parameter engineered feature variants. |
+| `experiments/adv3_mlp_cv.csv` | Five-fold CV results for the exploratory MLP configuration. |
+| `experiments/adv3_learning_curve.csv` | Fixed-LightGBM train and validation AUC at four training sizes. |
+| `experiments/adv3_engineered_test_metrics.csv` | Exploratory holdout metrics for the original saved model and the CV-best engineered variant. |
+| `experiments/adv3_engineered_test_auc_delta.csv` | Paired, class-stratified bootstrap interval for engineered-candidate minus original test AUC. |
 | `experiments/explainability_notes.md` | Interpretation of explanation results, selected cases, sensitivity checks, and limitations. |
 | `experiments/.gitkeep` | Directory placeholder; not an experiment result. |
 
@@ -261,4 +303,3 @@ What we did ourselves:
 We ran all training, evaluation and deployment steps on our own machines and on Streamlit Community Cloud.
 We checked the outputs against the saved result files, for example the leakage checks, the test metrics and the diagnostics shown in the app.
 We chose the dataset, the final model (by cross-validation) and the evaluation sample, and we made the deployment decisions.
-[Each member: one sentence on which part you reviewed and can explain.]

@@ -1,0 +1,5 @@
+run_id,model,n_test,n_positive,n_negative,observed_test_auc,bootstrap_replicates,ci95_low,ci95_high,bootstrap_method,seed
+20261210T173656Z,LogisticRegression,6000,1327,4673,0.708416658993261,5000,0.691355174775454,0.7261519421403174,"paired, class-stratified percentile bootstrap",43
+20261210T173656Z,RandomForest,6000,1327,4673,0.7754277446589467,5000,0.7604353163348718,0.7903218835101227,"paired, class-stratified percentile bootstrap",43
+20261210T173656Z,XGBoost,6000,1327,4673,0.7807342473582386,5000,0.7660107423378961,0.7954385863345219,"paired, class-stratified percentile bootstrap",43
+20261210T173656Z,LightGBM,6000,1327,4673,0.7798921347618821,5000,0.7651201340865151,0.7944405510757738,"paired, class-stratified percentile bootstrap",43

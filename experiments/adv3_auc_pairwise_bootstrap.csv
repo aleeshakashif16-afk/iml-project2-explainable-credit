@@ -1,0 +1,7 @@
+run_id,model_a,model_b,observed_auc_difference_a_minus_b,paired_bootstrap_ci95_low,paired_bootstrap_ci95_high,ci_includes_zero,bootstrap_replicates,bootstrap_method,seed
+20261210T173656Z,LogisticRegression,RandomForest,-0.0670110856656857,-0.08089712648024829,-0.05287433009555932,False,5000,"paired, class-stratified percentile bootstrap",43
+20261210T173656Z,LogisticRegression,XGBoost,-0.07231758836497759,-0.0857312490858434,-0.05867671487715588,False,5000,"paired, class-stratified percentile bootstrap",43
+20261210T173656Z,LogisticRegression,LightGBM,-0.07147547576862112,-0.08459022441446004,-0.0579503947785793,False,5000,"paired, class-stratified percentile bootstrap",43
+20261210T173656Z,RandomForest,XGBoost,-0.005306502699291893,-0.008979118284567243,-0.0015197334460450545,False,5000,"paired, class-stratified percentile bootstrap",43
+20261210T173656Z,RandomForest,LightGBM,-0.004464390102935423,-0.00827451016122864,-0.0005751163790899381,False,5000,"paired, class-stratified percentile bootstrap",43
+20261210T173656Z,XGBoost,LightGBM,0.0008421125963564702,-0.0015739236818930775,0.00327559142606172,True,5000,"paired, class-stratified percentile bootstrap",43

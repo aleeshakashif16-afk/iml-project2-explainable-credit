@@ -1,0 +1,4 @@
+run_id,model,model_source,test_rows,test_positive_rows,feature_count,test_auc,test_average_precision,test_brier_score,test_log_loss
+20261210T174752Z,LightGBM_original_saved,saved production artifact,6000,1327,23,0.7798921347618821,0.554959308188322,0.13489273353143288,0.42945847465000014
+20261210T174752Z,LightGBM_original_refit,saved production parameters refit on the saved training split,6000,1327,23,0.7798921347618821,0.554959308188322,0.13489273353143288,0.42945847465000014
+20261210T174752Z,LightGBM_all_engineered,same parameters refit on training data with all engineered features,6000,1327,37,0.7830155468305394,0.5601663846530535,0.13423084617310607,0.4273854327887572

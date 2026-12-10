@@ -1,0 +1,2 @@
+run_id,model,configuration,max_iter,mean_cv_auc,std_cv_auc,mean_train_auc,train_cv_gap,mean_cv_average_precision,fold_1_cv_auc,fold_2_cv_auc,fold_3_cv_auc,fold_4_cv_auc,fold_5_cv_auc
+20261210T173656Z,MLPClassifier,"one-hot discrete codes; standardized continuous; hidden layers 64,32; early stopping",300,0.7798930769132064,0.005757857702190315,0.79749088508815,0.017597808174943608,0.5541135859251461,0.7822589366130596,0.7806200179557635,0.7700266716644549,0.7815193175600716,0.7850404407726823

@@ -1,0 +1,2 @@
+paired_auc_difference_candidate_minus_baseline,ci95_low,ci95_high,bootstrap_replicates,bootstrap_method,seed,run_id,baseline_model,candidate_model,test_rows,test_positive_rows
+0.003123412068657294,-0.00038398810463536036,0.006687242010291322,5000,"paired, class-stratified percentile bootstrap",43,20261210T174752Z,LightGBM_original_saved,LightGBM_all_engineered,6000,1327

@@ -1,0 +1,12 @@
+M	README.md
+A	experiments/adv3_auc_pairwise_bootstrap.csv
+A	experiments/adv3_engineered_test_auc_delta.csv
+A	experiments/adv3_engineered_test_metrics.csv
+A	experiments/adv3_feature_engineering.csv
+A	experiments/adv3_learning_curve.csv
+A	experiments/adv3_mlp_cv.csv
+A	experiments/adv3_test_auc_bootstrap.csv
+A	experiments/adv3_test_model_metrics.csv
+A	experiments/adv3_test_predictions.csv
+A	src/advanced_experiments3.py
+A	src/evaluate_engineered_test.py

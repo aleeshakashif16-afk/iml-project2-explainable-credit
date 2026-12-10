@@ -87,13 +87,24 @@ def contribution_chart(result, title):
     names = top_features(result, 10)[::-1]
     values = [100 * result["contributions"][result["feature_names"].index(n)] for n in names]
     fig, ax = plt.subplots(figsize=(6, 4.5))
-    ax.barh([f"{LABELS[n]}" for n in names], values,
-            color=["#c0392b" if v > 0 else "#2471a3" for v in values])
-    ax.axvline(0, color="black", linewidth=0.8)
-    ax.set_xlabel("Effect on probability of default (percentage points)")
+    ax.set_facecolor("#ffffff")
+    ax.barh(
+        [f"{LABELS[n]}" for n in names],
+        values,
+        color=["#d95d5d" if value > 0 else "#3183a5" for value in values],
+        height=0.68,
+        zorder=3,
+    )
+    ax.axvline(0, color="#68778a", linewidth=0.9, zorder=2)
+    ax.grid(axis="x", color="#e8edf3", linewidth=0.8, zorder=0)
+    ax.set_axisbelow(True)
+    ax.set_xlabel("Effect on default probability (percentage points)", color="#526174")
     ax.set_title(title)
+    ax.tick_params(axis="both", colors="#526174", labelsize=9)
+    ax.spines[["top", "right", "left"]].set_visible(False)
+    ax.spines["bottom"].set_color("#dce3eb")
     fig.tight_layout()
-    st.pyplot(fig)
+    st.pyplot(fig, use_container_width=True)
     plt.close(fig)
 
 
@@ -133,29 +144,156 @@ def plain_language(row, lime, shap_, agree):
     return "\n\n".join(lines[:2]) + "\n\n" + "\n".join(lines[2:5]) + "\n\n" + "\n\n".join(lines[5:])
 
 
-st.set_page_config(page_title="Explainable credit default", layout="wide")
-st.title("Credit card default risk, explained")
-st.caption("A course project using data on credit card customers in Taiwan, 2005. "
-           "It is not for real lending decisions.")
+st.set_page_config(
+    page_title="Explainable credit default",
+    page_icon="📊",
+    layout="wide",
+)
+
+st.markdown(
+    """
+    <style>
+    :root {
+        --ink: #17283f;
+        --muted: #62738a;
+        --line: #e4eaf1;
+        --accent: #287c91;
+    }
+    .stApp {
+        background:
+            radial-gradient(ellipse at 92% 0%, rgba(77, 157, 168, .10), transparent 34rem),
+            #f5f7fb;
+        color: var(--ink);
+    }
+    [data-testid="stHeader"] { background: transparent; }
+    .block-container {
+        max-width: 1440px;
+        padding-top: 2rem;
+        padding-bottom: 4rem;
+    }
+    .hero-card {
+        position: relative;
+        overflow: hidden;
+        margin: 0 0 1.5rem;
+        padding: 2rem 2.2rem;
+        border: 1px solid rgba(255,255,255,.16);
+        border-radius: 22px;
+        background: linear-gradient(118deg, #142b46 0%, #1c5368 65%, #287c91 100%);
+        box-shadow: 0 18px 42px rgba(27, 57, 82, .15);
+        color: #fff;
+    }
+    .hero-card::after {
+        position: absolute;
+        right: -3rem;
+        bottom: -7rem;
+        width: 18rem;
+        height: 18rem;
+        border: 1px solid rgba(255,255,255,.15);
+        border-radius: 50%;
+        box-shadow: 0 0 0 2.4rem rgba(255,255,255,.035), 0 0 0 5rem rgba(255,255,255,.025);
+        content: "";
+        pointer-events: none;
+    }
+    .hero-kicker {
+        margin-bottom: .65rem;
+        color: #b9e2e8;
+        font-size: .75rem;
+        font-weight: 750;
+        letter-spacing: .14em;
+        text-transform: uppercase;
+    }
+    .hero-title {
+        margin: 0;
+        color: #fff;
+        font-size: clamp(2rem, 4vw, 3rem);
+        font-weight: 750;
+        letter-spacing: -.035em;
+        line-height: 1.08;
+    }
+    .hero-copy {
+        max-width: 54rem;
+        margin: .8rem 0 0;
+        color: #e0edf3;
+        font-size: 1rem;
+        line-height: 1.65;
+    }
+    h2, h3 { color: var(--ink); letter-spacing: -.02em; }
+    h2 { margin-top: 1.7rem; }
+    [data-testid="stMetric"] {
+        height: 100%;
+        padding: 1rem 1.1rem;
+        border: 1px solid var(--line);
+        border-radius: 15px;
+        background: #fff;
+        box-shadow: 0 5px 16px rgba(29, 52, 78, .045);
+    }
+    [data-testid="stMetricLabel"] { color: var(--muted); }
+    [data-testid="stMetricValue"] { color: var(--ink); }
+    [data-testid="stTabs"] button[role="tab"] {
+        font-weight: 650;
+    }
+    [data-testid="stTabs"] button[role="tab"][aria-selected="true"] {
+        color: var(--accent);
+    }
+    [data-testid="stBaseButton-primary"] {
+        border: 0;
+        border-radius: 11px;
+        background: linear-gradient(100deg, #236c82, #2c8a93);
+        box-shadow: 0 7px 16px rgba(35, 108, 130, .18);
+        font-weight: 700;
+    }
+    [data-testid="stBaseButton-primary"]:hover {
+        border: 0;
+        background: linear-gradient(100deg, #1d5e73, #267b85);
+    }
+    [data-testid="stBaseButton-secondary"] {
+        border-radius: 10px;
+        border-color: #cbd6e2;
+        color: #24425c;
+        font-weight: 650;
+    }
+    [data-testid="stExpander"] {
+        border-color: var(--line);
+        border-radius: 12px;
+        background: rgba(255,255,255,.8);
+    }
+    [data-testid="stDataFrame"] { border-radius: 10px; }
+    @media (max-width: 700px) {
+        .block-container { padding: 1rem 1rem 3rem; }
+        .hero-card { padding: 1.5rem; border-radius: 17px; }
+    }
+    </style>
+    <section class="hero-card">
+      <div class="hero-kicker">Model insights · Taiwan, 2005</div>
+      <h1 class="hero-title">Credit default, explained.</h1>
+      <p class="hero-copy">
+        Explore a saved credit-default prediction and compare what LIME and SHAP
+        reveal about it. This course project is educational and is not for real lending decisions.
+      </p>
+    </section>
+    """,
+    unsafe_allow_html=True,
+)
 
 st.button("Fill the form with a random test-set customer", on_click=load_example)
 
-st.subheader("Customer details")
-st.caption("Amounts are in New Taiwan dollars. Months refer to 2005.")
-row = {}
-columns = st.columns(5)
-for column, name in zip(columns, ["LIMIT_BAL", "SEX", "EDUCATION", "MARRIAGE", "AGE"]):
-    with column:
-        row[name] = field(name)
-for tab, names in zip(
-    st.tabs(["Repayment status", "Bill amounts", "Amounts paid"]),
-    [PAY_STATUS, [f"BILL_AMT{i}" for i in range(1, 7)], [f"PAY_AMT{i}" for i in range(1, 7)]],
-):
-    with tab:
-        columns = st.columns(3)
-        for i, name in enumerate(names):
-            with columns[i % 3]:
-                row[name] = field(name)
+with st.container(border=True):
+    st.subheader("Customer details")
+    st.caption("Amounts are in New Taiwan dollars. Months refer to 2005.")
+    row = {}
+    columns = st.columns(5)
+    for column, name in zip(columns, ["LIMIT_BAL", "SEX", "EDUCATION", "MARRIAGE", "AGE"]):
+        with column:
+            row[name] = field(name)
+    for tab, names in zip(
+        st.tabs(["Repayment status", "Bill amounts", "Amounts paid"]),
+        [PAY_STATUS, [f"BILL_AMT{i}" for i in range(1, 7)], [f"PAY_AMT{i}" for i in range(1, 7)]],
+    ):
+        with tab:
+            columns = st.columns(3)
+            for i, name in enumerate(names):
+                with columns[i % 3]:
+                    row[name] = field(name)
 
 missing = [LABELS[n] for n, v in row.items() if v is None]
 if missing:
