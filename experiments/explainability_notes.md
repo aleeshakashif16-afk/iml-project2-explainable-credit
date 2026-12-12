@@ -16,11 +16,11 @@ Output scale for both methods: probability of default. Observations: random test
    PAY_0, PAY_2 and PAY_3 are all 2. Caveat: the surrogate predicts 0.531, 0.226 below the model,
    so a comparatively high R2 does not mean the surrogate matches at this point.
 2. Low fidelity: test row 5012. p=0.106, R2=0.086, yet agreement 0.667 and the surrogate is only 0.023 off.
-   Across five seeds PAY_0 and LIMIT_BAL stay first and second; the third feature changes.
+   PAY_0 and LIMIT_BAL are the two largest features in both LIME and SHAP for this row (see experiments/case_analysis.csv).
 3. Disagreement: test row 2688. p=0.304, R2=0.46, top-3 agreement 0.
-   LIME gives PAY_0 +0.223, SHAP gives +0.022. LIME's bins for PAY_0 are <=-1, (-1, 0] and >0, so this
-   row's value of 1 is lumped with 2 and higher. Changing only PAY_0 on this row, the model gives
-   0.235 (0), 0.304 (1), 0.385 (2). LIME describes the whole ">0" group; SHAP describes the value 1.
+   LIME gives PAY_0 +0.223, SHAP gives +0.022. LIME's condition for PAY_0 on this row is '> 0',
+   which lumps this row's value of 1 with 2 and higher. LIME describes the whole ">0" group;
+   SHAP describes the value 1.
 
 ## Why fidelity is low (likely causes)
 - The surrogate is a weighted linear model on "same bin or not" indicators; the model is a boosted

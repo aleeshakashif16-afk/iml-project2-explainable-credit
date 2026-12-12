@@ -1,0 +1,643 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=2.3cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{float}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{fancyhdr}
+\usepackage{listings}
+\usepackage{caption}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage[hidelinks]{hyperref}
+
+% Images are looked up in figures/ first, then next to this file.
+\graphicspath{{figures/}{./}}
+
+\setlist{itemsep=2pt,topsep=4pt}
+\emergencystretch=3em
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
+\renewcommand{\arraystretch}{1.15}
+\captionsetup{font=small,labelfont=bf}
+
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{\small Explainable Credit-Default Prediction}
+\rhead{\small Introduction to Machine Learning -- Project 2}
+\cfoot{\thepage}
+
+% ---------- helper macros ----------
+\usepackage{url}\urlstyle{tt}\def\UrlBreaks{\do\_\do\.\do\/\do\-}
+\newcommand{\ft}[1]{\path{#1}}                 % feature / file names
+
+\lstset{basicstyle=\ttfamily\small,breaklines=true,frame=single,columns=fullflexible}
+
+\begin{document}
+
+% =====================================================
+% TITLE
+% =====================================================
+\begin{center}
+{\LARGE\bfseries Explainable Credit-Default Prediction:\\[4pt]
+A LightGBM Model Explained with LIME and SHAP,\\[4pt] Deployed as a Web Application}\\[14pt]
+{\large Introduction to Machine Learning -- Project 2}\\[6pt]
+Aleesha Kashif, Younus Javed, Maria Adnan\\[6pt]
+Submission date: 11 December 2026\\[10pt]
+\end{center}
+
+\begin{center}
+\fbox{\parbox{0.93\linewidth}{
+\textbf{Live application:} \url{https://iml-credit-default-aleesha.streamlit.app}\\
+\textbf{GitHub repository:} \url{https://github.com/aleeshakashif16-afk/iml-project2-explainable-credit}
+}}
+\end{center}
+
+\section*{Abstract}
+We built and deployed a web application that predicts whether a credit-card client will default next month and explains each prediction. We used the UCI \emph{Default of Credit Card Clients} dataset (30{,}000 clients, 23 input features). An interpretable baseline (logistic regression) was compared with three black-box models (Random Forest, XGBoost, LightGBM), each tuned with five-fold cross-validation (CV) on the training data only. LightGBM was chosen for its best CV ROC-AUC (0.786) and scored 0.780 on a held-out test set. Each prediction is explained with LIME and SHAP, both on the probability-of-default scale, together with diagnostics (LIME local fidelity $R^2$, SHAP reconstruction error) and agreement measures between the two methods. The primary explanation evaluation uses the first 30 rows of a fixed-seed draw of 50 test observations; all 50 are supplementary. We analysed three representative cases plus LIME seed stability. Extended experiments include a 50-trial search per model, feature ablations, data-cleaning variants, class weighting, threshold selection, and LIME sample-size tests. The main findings are that (i) the tree models are very close in CV AUC, (ii) one-hot encoding repayment-status codes narrows the logistic-regression gap, (iii) SHAP reconstructs the model output to floating-point precision, and (iv) LIME's local fit is often weak, while its top-3 feature ranking becomes more stable with more samples.
+
+% =====================================================
+\section*{Summary of Key Results}
+\begin{table}[H]
+\centering
+\begin{tabularx}{\linewidth}{lX}
+\toprule
+\textbf{Item} & \textbf{Result} \\
+\midrule
+Dataset & 30{,}000 clients, 23 features, about 22\% defaulters \\
+Split & Stratified 80/20, seed 42: 24{,}000 train / 6{,}000 test \\
+Explanation sample & 30 primary observations (first 30 of a 50-row seed-42 draw); all 50 supplementary \\
+Final model & LightGBM, selected by cross-validated ROC-AUC \\
+Final model performance & CV ROC-AUC 0.786; \textbf{test ROC-AUC 0.780}; test PR-AUC 0.555 \\
+Interpretable baseline & Logistic regression, test ROC-AUC 0.708 with numeric PAY codes; one-hot PAY: CV AUC 0.768 and test AUC 0.755 (fixed $C=100$) \\
+SHAP reconstruction & Mean absolute error $3.7\times10^{-9}$ on the 30 primary observations (floating-point-scale) \\
+LIME local fidelity & Mean $R^2$ = 0.240, median 0.160 (30 observations): usually weak \\
+Top-3 LIME/SHAP agreement & Mean 0.611 on 30 observations, versus 0.130 expected by chance \\
+Deployment & Streamlit Community Cloud, Python 3.11, loads saved artifacts, never retrains \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\tableofcontents
+\newpage
+
+% =====================================================
+\section{Introduction and Problem Description}
+Credit decisions affect people directly, so a model that only outputs a score is not enough: a lender, a regulator or the client may reasonably ask \emph{why} a client was flagged. This project asks two questions:
+\begin{enumerate}
+  \item How well can a tuned black-box model predict credit-card default, compared with a simple interpretable model?
+  \item Can post-hoc explanation methods (LIME and SHAP) explain individual predictions reliably enough to be trusted, and how do we measure that?
+\end{enumerate}
+The task is \textbf{binary classification}: given a client's credit limit, demographics, six months of repayment status, bill amounts and payment amounts, predict whether the client will default on the next month's payment (1 = default, 0 = no default). The deliverable is a deployed application that takes one client's data, validates it, predicts, and explains the prediction.
+
+The report follows the project handout: Section~\ref{sec:data} describes the data, Section~\ref{sec:model} the modelling workflow, Section~\ref{sec:explain} the explainability work, Section~\ref{sec:app} the application and deployment, Section~\ref{sec:limits} limitations, and Section~\ref{sec:team} links, contributions and the AI-use declaration.
+
+% =====================================================
+\section{Dataset and Preprocessing}\label{sec:data}
+
+\subsection{Dataset characteristics}
+We use the public \emph{Default of Credit Card Clients} dataset from the UCI Machine Learning Repository \cite{uci350} (licence CC BY 4.0), collected from a bank in Taiwan in 2005 and introduced by Yeh and Lien \cite{yeh2009}. It meets the handout's size requirements: \textbf{30{,}000 observations} (minimum 25{,}000) and \textbf{23 input features} after removing the \ft{ID} column (minimum: more than 15). The target is \ft{default.payment.next.month}; about \textbf{22\%} of clients default (1{,}327 of the 6{,}000 test clients). Because most clients do not default, the classes are imbalanced, which is why we report ROC-AUC and PR-AUC rather than relying on accuracy.
+
+\begin{table}[H]
+\centering
+\caption{Input features (value ranges are taken from the training data).}
+\begin{tabularx}{\linewidth}{llX}
+\toprule
+\textbf{Feature(s)} & \textbf{Range} & \textbf{Meaning} \\
+\midrule
+\ft{LIMIT_BAL} & 10,000--1,000,000 & Credit limit (NT dollars) \\
+\ft{SEX} & 1, 2 & 1 = male, 2 = female (integer code) \\
+\ft{EDUCATION} & 1--4 & 1 = graduate school, 2 = university, 3 = high school, 4 = other (integer code) \\
+\ft{MARRIAGE} & 1--3 & 1 = married, 2 = single, 3 = other (integer code) \\
+\ft{AGE} & 21--75 & Age in years \\
+\ft{PAY_0}, \ft{PAY_2}--\ft{PAY_6} & $-2$ to 8 & Repayment status in each of the last six months (\ft{PAY_0} is the most recent; there is no \ft{PAY_1}). Values 1--8 denote delays of that many months; UCI explicitly defines $-1$ as paid duly but does not specify meanings for $-2$ or 0. \\
+\ft{BILL_AMT1}--\ft{BILL_AMT6} & $-339{,}603$ to 983{,}931 & Monthly bill statement amounts; can be negative (credit balance) \\
+\ft{PAY_AMT1}--\ft{PAY_AMT6} & 0 to 1,215,471 & Amount paid in each month \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{eda_overview.png}
+\caption{Target balance and selected feature distributions in the training data. The stratified 80/20 split uses seed 42.}
+\label{fig:eda}
+\end{figure}
+The checked dataset contains no missing values and has a 22.12\% positive target rate. Before cleaning, 345 rows have undocumented \ft{EDUCATION} values (0, 5 or 6), 54 have \ft{MARRIAGE}=0, and 399 rows have at least one of these codes. Pairwise correlations among \ft{BILL\_AMT1}--\ft{BILL\_AMT6} in the training data range from 0.803 to 0.952; the notebook prints their numeric correlation matrix, but it is omitted from the report figure to keep the figure focused. The figure is generated by \ft{notebooks/eda.ipynb}; the notebook saves \ft{notebooks/figures/eda\_overview.png} and contains the EDA checks and plotting code.
+
+\subsection{Cleaning}
+\begin{itemize}
+  \item \textbf{\ft{ID} dropped.} It is a row label, not a feature.
+  \item \textbf{\ft{EDUCATION} codes 0, 5, 6 $\to$ 4} (``other''). The documentation defines only codes 1--4, so the undocumented codes were merged into the ``other'' category rather than deleted.
+  \item \textbf{\ft{MARRIAGE} code 0 $\to$ 3} (``other''), for the same reason.
+  \item \textbf{No one-hot encoding in the main pipeline.} All 23 features stay numeric, so LIME and SHAP explanations map directly back to the original input columns. The application shows readable labels (e.g.\ ``Female'') and converts them to the dataset's integer codes before prediction.
+  \item Missing values: the original data contains 0 missing values (\texttt{df.isna().sum().sum()} = 0).
+\end{itemize}
+In a robustness experiment (Section~\ref{sec:extra}) we also tried keeping the undocumented codes separate and dropping the affected rows (336 training rows); neither choice changed the CV AUC meaningfully.
+
+\subsection{Train/test split and leakage prevention}
+The data were split \emph{first} into 24{,}000 training and 6{,}000 test observations (stratified by the target, random seed 42). Afterwards:
+\begin{itemize}
+  \item all hyperparameter tuning and model selection used the training data only, through five-fold stratified CV;
+  \item the logistic regression's feature scaler sits inside a scikit-learn \texttt{Pipeline}, so it is fitted only on each CV training fold and never sees validation data;
+  \item the test set was used only to report final performance, and the final model was selected by CV score, not by test score.
+\end{itemize}
+CV and test AUCs differ by 0.0047--0.0180 (Table~\ref{tab:main}); this closeness is not, by itself, proof that leakage is absent.
+
+% =====================================================
+\section{Modelling Workflow}\label{sec:model}
+
+\subsection{Models}
+We compared one interpretable baseline with three black-box models:
+\begin{itemize}
+  \item \textbf{Logistic regression} (baseline): readable coefficients; features standardised inside a pipeline.
+  \item \textbf{Random Forest} \cite{breiman2001}: many decision trees averaged.
+  \item \textbf{XGBoost} \cite{chen2016} and \textbf{LightGBM} \cite{ke2017}: gradient-boosted trees, usually the strongest models on tabular data.
+\end{itemize}
+
+\subsection{Hyperparameter tuning}
+Tuning used scikit-learn's \texttt{RandomizedSearchCV} \cite{bergstra2012,pedregosa2011}: random combinations of hyperparameters are drawn from a search space, each combination is scored by five-fold stratified CV (shuffled, seed 42) on the 24{,}000 training rows, and the combination with the highest mean validation ROC-AUC wins. The winner is refitted on all training rows. We ran two rounds:
+\begin{enumerate}
+  \item \textbf{Original search (used for the deployed model):} 20 randomised trials per model (\texttt{n\_iter=20}). Only the best configuration per model was logged in \ft{experiments/results.csv}.
+  \item \textbf{Extended search:} 50 trials per model with wider search spaces (Table~\ref{tab:space}), recording every trial, per-fold training and validation AUC, standard deviations and ranks (200 trials per run). The reported run is \texttt{20261208T172239Z}; \ft{experiments/all\_trials.csv} appends results from multiple runs, so filter by \texttt{run\_id}. The original LightGBM grid used 100/200/300/500 estimators, learning rates 0.01/0.03/0.05/0.1, leaves 15/31/63, depths -1/5/10/15, min-child samples 10/20/30/50, subsampling and column sampling 0.7/0.85/1.0, and $\lambda$ 0/0.5/1/5. Its selected 500 estimators, learning rate 0.01, depth 15 and $\lambda=5$ were at grid boundaries; 31 leaves was not.
+\end{enumerate}
+Note that the ``CV AUC'' in this report is the mean validation-fold AUC inside the training set. It is neither the training AUC nor the test AUC, and it is slightly optimistic because it is the best of many trials.
+
+\begin{table}[H]
+\centering
+\caption{Search spaces of the extended search (50 random trials each).}\label{tab:space}
+\small
+\begin{tabularx}{\linewidth}{lX}
+\toprule
+\textbf{Model} & \textbf{Hyperparameters sampled} \\
+\midrule
+Logistic regression & $C\sim$ log-uniform$(10^{-4},10^{3})$; class weight $\in\{$none, balanced$\}$; solver $\in\{$lbfgs, liblinear$\}$ \\
+Random Forest & trees $\in\{200,300,500,700,1000\}$; max depth $\in\{$none$,10,20,30,40\}$; min split $\in\{2,5,10,20\}$; min leaf $\in\{1,2,4,8\}$; max features $\in\{$sqrt, log2, 0.5$\}$ \\
+XGBoost & trees $\in\{200,300,400,600,800\}$; depth $\in\{3,4,5,6,8\}$; learning rate log-uniform$(0.005,0.1)$; subsample and column sample uniform$(0.65,1.0)$; min child weight $\in\{1,3,5,7\}$; $\lambda$ log-uniform$(0.1,10)$ \\
+LightGBM & trees $\in\{200,300,500,700,1000\}$; learning rate log-uniform$(0.005,0.1)$; leaves $\in\{15,31,63,127\}$; depth $\in\{-1,5,10,15,20\}$; min child samples $\in\{10,20,30,50,80\}$; subsample, column sample $\in\{0.7,0.85,1.0\}$; $\lambda$ log-uniform$(10^{-3},10)$ \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Best configurations of the original search (the ones saved and deployed):
+\begin{itemize}
+  \item \textbf{Logistic regression:} $C=100$, class weight balanced, solver lbfgs.
+  \item \textbf{Random Forest:} 300 trees, max depth 10, max features sqrt, min leaf 4, min split 2.
+  \item \textbf{XGBoost:} 250 trees, depth 5, learning rate 0.03, subsample 0.7, column sample 0.85, min child weight 1, $\lambda=5$.
+  \item \textbf{LightGBM (deployed):} 500 trees, learning rate 0.01, depth 15, 31 leaves, min child samples 30, subsample 1.0, column sample 0.85, $\lambda=5$.
+\end{itemize}
+
+\subsection{Results and final model choice}
+\begin{table}[H]
+\centering
+\caption{Original search: cross-validated and held-out test performance (test metrics at threshold 0.5).}\label{tab:main}
+\begin{tabular}{lcccccc}
+\toprule
+\textbf{Model} & \textbf{CV AUC} & \textbf{Test AUC} & \textbf{Test PR-AUC} & \textbf{F1} & \textbf{Precision} & \textbf{Recall} \\
+\midrule
+Logistic regression & 0.726 & 0.708 & 0.491 & 0.461 & 0.367 & 0.620 \\
+Random Forest & 0.782 & 0.775 & 0.555 & 0.453 & 0.657 & 0.346 \\
+XGBoost & 0.785 & 0.781 & 0.562 & 0.469 & 0.670 & 0.360 \\
+\textbf{LightGBM} & \textbf{0.786} & 0.780 & 0.555 & 0.469 & 0.668 & 0.361 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Choice.} LightGBM has the best CV AUC, so it is the final model. XGBoost scores 0.0008 higher on the test set, but choosing by test score would be test-set selection, so we kept the CV-based choice. Random Forest, XGBoost and LightGBM CV AUCs span 0.0036 (0.7820--0.7856); this is a small observed difference, not a significance test.
+Logistic regression used balanced class weights, so its precision, recall and F1 are not directly comparable with the other rows; we compare models mainly on ROC-AUC and PR-AUC (PR-AUC is the average precision score).
+
+\textbf{Accuracy is misleading here.} LightGBM's test confusion matrix is $[[4435,238],[848,479]]$, giving accuracy $(4435+479)/6000=0.819$. Always predicting ``no default'' already gives $4673/6000=0.779$. At the default threshold of 0.5 the model finds only 36\% of defaulters (recall 0.361), but 67\% of its default flags are correct (precision 0.668).
+
+\subsection{Extended search results}
+\begin{table}[H]
+\centering
+\caption{Extended search (50 trials per model): best trial by CV AUC. This search is exploratory and did not change the deployed model.}\label{tab:ext}
+\begin{tabular}{lccc}
+\toprule
+\textbf{Model} & \textbf{CV AUC (fold SD)} & \textbf{Train--CV gap} & \textbf{Test AUC} \\
+\midrule
+Logistic regression & 0.7264 (0.0107) & 0.0025 & 0.7083 \\
+Random Forest & 0.7831 (0.0042) & 0.1612 & 0.7729 \\
+XGBoost & 0.7858 (0.0057) & 0.0485 & 0.7803 \\
+LightGBM & \textbf{0.7864} (0.0059) & 0.0631 & \textbf{0.7809} \\
+\bottomrule
+\end{tabular}
+\end{table}
+Searching 2.5 times more trials in wider spaces improved LightGBM's CV AUC by 0.0008 (test AUC by 0.0010), so we kept the original model. This small gain does not establish that the features or model family have reached a performance ceiling. The train--CV gap shows overfitting: it is tiny for logistic regression (0.003) and large for Random Forest (0.161). XGBoost, LightGBM and Random Forest have close CV AUCs relative to their fold standard deviations (0.004--0.006); held-out AUC uncertainty is examined with paired bootstrap intervals below.
+
+\subsection{Additional experiments}\label{sec:extra}
+We ran further experiments in separate scripts that only write to \ft{experiments/} and never touch the deployed model; \emph{none of the experiments in this and the following subsections is part of the deployed application}. Each variant was scored by five-fold CV on the training data with LightGBM fixed at its deployed parameters, so differences reflect the data or setting, not extra tuning. All come from one split and one CV run, so differences smaller than about one fold standard deviation (0.006) should not be read as real improvements.
+
+\begin{table}[H]
+\centering
+\caption{Additional experiments (run \texttt{20261208T183838231160Z}).}\label{tab:adv2}
+\small
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{3.0cm}>{\raggedright\arraybackslash}p{3.8cm}X}
+\toprule
+\textbf{Question} & \textbf{Result (CV)} & \textbf{Conclusion} \\
+\midrule
+Does the deployed LightGBM reproduce? & AUC 0.7856 $\pm$ 0.0060 & Baseline for the comparisons below. \\
+Do BILL\_AMT columns help? & Drop them: 0.7802 & Small loss ($-0.0054$): they carry some signal despite being correlated. \\
+Do PAY\_AMT columns help? & Drop them: 0.7857 & No effect on AUC. \\
+Do demographics matter? (SEX, EDUCATION, MARRIAGE) & Drop them: 0.7845 & Loses about 0.0010 AUC in this CV run; a group-wise fairness analysis is still needed. \\
+Does the EDUCATION/MARRIAGE cleaning matter? & Keep codes separate: 0.7855; drop 336 invalid training rows: 0.7856 & No: the cleaning choice is immaterial. \\
+Is the logistic baseline handicapped by numeric PAY codes? & Numeric PAY: AUC/recall 0.7264/0.6446; one-hot PAY: 0.7676/0.5756 & PAY codes are not a linear scale. CV AUC gap to LightGBM shrinks from about 0.059 to 0.018. \\
+Does class weighting help trees? & RF: recall 0.3581 $\to$ 0.5975, AUC 0.7820 $\to$ 0.7824; XGBoost: recall 0.3694 $\to$ 0.6248, AUC 0.7854 $\to$ 0.7844; LightGBM: recall 0.3696 $\to$ 0.6336, AUC 0.7856 $\to$ 0.7864 & Weighting shifts recall at 0.5 substantially; it does not produce a material AUC change in this one CV run. \\
+Does the data contain duplicates? & 35 exact duplicate rows after dropping ID; 21 feature groups with conflicting labels; 15/6,000 test rows (0.25\%) match training feature vectors & Small overlap caveat; conflicting labels indicate repeated feature vectors can have different targets, not proof of irreducible noise. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Uncertainty and additional model experiments}\label{sec:adv3}
+We ran a separate experiment (\texttt{20261210T173656Z}) without re-running hyperparameter searches. The seed-42 split was checked against the saved artifact files. The original best-parameter logistic, Random Forest and XGBoost models were each refit once on the training partition; the saved production LightGBM was used as-is. We computed 5{,}000 paired, class-stratified bootstrap replicates (seed 43) on the same held-out test rows. These percentile intervals describe test-sample uncertainty conditional on this split and these fitted models; they do not capture training-split variation or search-selection optimism.
+
+\begin{table}[H]
+\centering
+\caption{Held-out test ROC-AUC with 95\% class-stratified bootstrap confidence intervals.}\label{tab:auc_ci}
+\small
+\begin{tabular}{lcc}
+\toprule
+\textbf{Model or difference} & \textbf{Test AUC / difference} & \textbf{95\% bootstrap CI} \\
+\midrule
+Logistic regression & 0.7084 & [0.6914, 0.7262] \\
+Random Forest & 0.7754 & [0.7604, 0.7903] \\
+XGBoost & 0.7807 & [0.7660, 0.7954] \\
+LightGBM (deployed) & 0.7799 & [0.7651, 0.7944] \\
+XGBoost $-$ LightGBM (paired) & +0.0008 & [$-0.0016$, +0.0033] \\
+\bottomrule
+\end{tabular}
+\end{table}
+The paired difference interval includes zero, so this test set does not clearly distinguish XGBoost from LightGBM. We did not perform a separate null-hypothesis test, and the interval should not be read as evidence of equivalence. The other paired intervals (\ft{experiments/adv3\_auc\_pairwise\_bootstrap.csv}) exclude zero: logistic regression is clearly below LightGBM ($-0.0715$, interval [$-0.0846$, $-0.0580$]), and Random Forest is slightly but detectably below LightGBM ($-0.0045$, interval [$-0.0083$, $-0.0006$]). On this split, the boosted-tree models therefore clearly beat the logistic baseline, while the differences among the three tree models are small.
+
+\begin{table}[H]
+\centering
+\caption{Fixed-parameter LightGBM feature-engineering experiments using the same five CV folds.}\label{tab:feature_eng}
+\small\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lccc}
+\toprule
+\textbf{Feature variant} & \textbf{Features} & \textbf{CV AUC (SD)} & \textbf{Change} \\
+\midrule
+Baseline & 23 & 0.7856 (0.0060) & -- \\
+Add six bill-utilization ratios & 29 & 0.7872 (0.0050) & +0.0017 \\
+Add six payment-to-bill ratios & 29 & 0.7874 (0.0057) & +0.0018 \\
+Add late-month count, max delay & 25 & 0.7859 (0.0062) & +0.0003 \\
+Add all engineered features & 37 & 0.7878 (0.0047) & +0.0022 \\
+\bottomrule
+\end{tabular}
+\end{table}
+The bill-utilization features divide each monthly \ft{BILL\_AMT} by \ft{LIMIT\_BAL}; payment-to-bill ratios divide \ft{PAY\_AMT} by the absolute bill amount plus one; the late-month count counts positive repayment codes, and the maximum-delay feature is the largest code clipped at zero. The largest CV increase is small relative to fold variability and comes from comparing several feature variants. The all-engineered variant had the best CV AUC, so we evaluated that candidate once on the existing holdout in a separate run (\texttt{20261210T174752Z}). The saved model's test probabilities were reproduced by refitting its saved parameters on the same training split. The holdout has already been used for prior model comparisons, so this is exploratory rather than an independent confirmation.
+
+\begin{table}[H]
+\centering
+\caption{Exploratory comparison on the previously used test split.}\label{tab:engineered_test}
+\small
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Model} & \textbf{Test AUC} & \textbf{Average precision} & \textbf{Brier} & \textbf{Log loss} \\
+\midrule
+Original saved LightGBM & 0.7799 & 0.5550 & 0.1349 & 0.4295 \\
+All engineered features & 0.7830 & 0.5602 & 0.1342 & 0.4274 \\
+\bottomrule
+\end{tabular}
+\end{table}
+The engineered-minus-original AUC difference is +0.0031, with a paired, class-stratified 95\% bootstrap interval of [$-0.0004$, +0.0067] (5{,}000 replicates, seed 43), which includes zero. Average precision and the probability scores changed slightly in a favorable direction, but the AUC result is not clear evidence of a meaningful improvement. We therefore kept the original model, app, and explainers unchanged; the engineered variant remains experimental.
+
+An exploratory MLP pipeline (one-hot discrete codes, standardized continuous features, hidden layers of 64 and 32 units, early stopping) scored 0.7799 $\pm$ 0.0058 CV AUC, below the fixed LightGBM baseline of 0.7856 $\pm$ 0.0060. This was one configuration, not a hyperparameter search, and it was not evaluated on the test set.
+
+\begin{table}[H]
+\centering
+\caption{Learning curve for LightGBM with its production parameters fixed. Sizes are per-fold training rows.}\label{tab:learning_curve}
+\small
+\begin{tabular}{rccc}
+\toprule
+\textbf{Training rows per fold} & \textbf{Fraction} & \textbf{Train AUC} & \textbf{CV AUC (fold SD)} \\
+\midrule
+4{,}800 & 25\% & 0.9172 & 0.7744 (0.0050) \\
+9{,}600 & 50\% & 0.8779 & 0.7811 (0.0044) \\
+14{,}400 & 75\% & 0.8573 & 0.7835 (0.0054) \\
+19{,}200 & 100\% & 0.8458 & 0.7856 (0.0060) \\
+\bottomrule
+\end{tabular}
+\end{table}
+Validation AUC rose as more training rows were used and did not visibly plateau in this range. This suggests that more representative data could still help; the curve is based on one split and does not prove that more data will improve performance.
+
+\subsection{Choosing a decision threshold}
+The 0.5 threshold gives low recall (0.361). We therefore studied alternatives, choosing thresholds only on \emph{out-of-fold} training predictions, never on the test set:
+\begin{itemize}
+  \item Maximising F1 on out-of-fold predictions selects \textbf{0.272}. On the test set this gives recall \textbf{0.576}, precision 0.517 and F1 0.545, against recall 0.361, precision 0.668 and F1 0.469 at 0.5. It finds many more defaulters at the price of more false alarms.
+  \item A cost rule that treats a missed default as five times as costly as a false alarm (an illustrative assumption, not a real-world figure) selects \textbf{0.152}, giving a test cost of 3{,}331 versus 4{,}478 at 0.5 (cost $=5\times\text{false negatives}+\text{false positives}$).
+\end{itemize}
+The deployed application still uses 0.5, but it states that this threshold finds only about 36\% of actual defaults. Lowering the threshold is the main practical lever for catching more defaulters; its right value depends on the real cost of each error type, which a lender must decide.
+
+\subsection{Accuracy versus interpretability}
+\textbf{Does the predictive gain justify losing built-in interpretability?}
+On the test set, logistic regression with numeric PAY codes reaches ROC-AUC 0.708 and LightGBM 0.780, a gap of about 0.071. This gap is partly an artefact of treating PAY codes as numeric: one-hot encoding the six PAY columns raises the training CV AUC from 0.726 to 0.768. These are two separate experiments, and the second does not replace the first. For the one-hot comparison, we kept the original model's $C=100$, solver and balanced class weights fixed; $C$ was selected for the numeric-PAY baseline, not retuned for one-hot PAY. Fitting this fixed one-hot model on the 24{,}000 training rows gives test AUC 0.755, compared with LightGBM's 0.780 (a gap of 0.025). This is one held-out comparison, not evidence that the extra complexity necessarily justifies the trade-off in every application.
+
+Against this, logistic regression offers coefficients that can be read directly, whereas LightGBM needs post-hoc tools. LIME and SHAP are approximations: our own evaluation (Section~\ref{sec:explain}) shows LIME's local fit is often weak and that the two methods disagree on some clients. Our judgement is that the black-box model is defensible \emph{only because} it is paired with explanations and with an honest account of their limits; where a fully auditable decision is required, the one-hot logistic regression is a serious alternative at a cost of about 0.025 AUC.
+
+% =====================================================
+\section{Explainability}\label{sec:explain}
+
+\subsection{What is explained}
+Both methods explain the \textbf{same quantity: the predicted probability of default}, \texttt{predict\_proba(x)[:, 1]} of the deployed LightGBM model, expressed on the \textbf{probability scale}. Both report importance for the original 23 input features, so results can be compared feature by feature.
+
+\subsection{LIME implementation}
+LIME \cite{ribeiro2016} explains one client by creating many perturbed copies of that client, asking the black-box model for their predictions, and fitting a simple weighted linear model that is accurate near the client. Our setup:
+\begin{itemize}
+  \item the explainer (\texttt{LimeTabularExplainer}) is built from the full 24{,}000-row training set; its perturbation distributions are estimated from that training data;
+  \item \ft{SEX}, \ft{EDUCATION} and \ft{MARRIAGE} are declared categorical because they are integer codes;
+  \item 5{,}000 perturbed samples per explanation; continuous features use quartile discretisation (\texttt{discretize\_continuous=True}, \texttt{discretizer="quartile"}), while the kernel width uses LIME's default $\sqrt{23}\times0.75\approx3.60$;
+  \item \texttt{num\_features=23} and \texttt{feature\_selection="auto"} are used; all 23 original features are included;
+  \item the prediction callback passes the deployed model's \texttt{predict\_proba} output for class 1 (default);
+  \item the saved explainer is stored as \ft{artifacts/lime_explainer.pkl}.
+\end{itemize}
+\textbf{LIME diagnostics:} the \emph{local weighted fidelity} $R^2$ (how well the local linear model fits the black box near the client; 1 is perfect), the black-box prediction, and the surrogate's prediction at the client.
+
+\subsection{SHAP implementation}
+SHAP \cite{lundberg2017,lundberg2020} splits the difference between the client's prediction and the average prediction among the features, using Shapley values from game theory. We use \texttt{TreeExplainer} with \texttt{model\_output="probability"} and \texttt{feature\_perturbation="interventional"}, using the 150-row background in \ft{artifacts/X_train_bg.csv}. \textbf{SHAP diagnostics:}
+\begin{itemize}
+  \item \emph{baseline} (expected value): the average predicted probability over the background, 0.2121 (close to the 22\% default rate);
+  \item \emph{reconstructed output} = baseline + sum of the 23 SHAP values;
+  \item \emph{absolute reconstruction error} = $|$reconstructed output $-$ model prediction$|$.
+\end{itemize}
+The output scale (probability) is stated in the application next to these numbers.
+
+\subsection{Agreement between LIME and SHAP}
+\begin{itemize}
+  \item \textbf{Top-3 agreement:} rank features by absolute importance in each method, count how many of the three highest-ranked features appear in both lists, and divide by three (possible values 0, 1/3, 2/3, 1).
+  \item \textbf{Directional agreement:} among the features in both top-3 lists, the fraction for which LIME and SHAP assign the same sign (pushing toward or away from default). It is undefined when no feature is shared. It is weak evidence when only one or two features are shared.
+\end{itemize}
+
+\subsection{Evaluation protocol}
+The handout mentions 30 observations in Section~3 (evaluation of explanations) and 50 in Section~5 (report). Our instructor confirmed that using 50 observations is acceptable as long as all of them are analysed, which we did: every one of the 50 rows is evaluated and reported (Appendix~\ref{app:50}). We nevertheless treat the first 30 rows, the size stated in Section~3 of the handout, as the \textbf{primary evaluation} and report all 50 as supplementary results, so both readings of the handout are covered.
+
+The code draws 50 distinct test-row positions using NumPy's \texttt{default\_rng(42)} and \texttt{choice(6000, 50)} without replacement; the first 30 are used for the primary summary, and all 50 are reported in Appendix~\ref{app:50}. Row numbers are positions in \ft{X_test.csv}, not original client IDs. Both summaries use the same per-observation results (\ft{experiments/explanation_eval.csv}). The three cases are selected by fixed rules from the primary 30 rows only: the high-fidelity case by sorting top-3 agreement, directional agreement and then LIME $R^2$ descending; the low-fidelity case by minimum LIME $R^2$; and the disagreement case by minimum top-3 agreement, breaking ties with higher LIME $R^2$.
+
+\subsection{Summary results (30 observations)}
+\begin{table}[H]
+\centering
+\caption{Explanation diagnostics over the 30 primary observations.}\label{tab:eval30}
+\begin{tabular}{lcc}
+\toprule
+\textbf{Metric} & \textbf{Mean} & \textbf{Median} \\
+\midrule
+LIME local fidelity $R^2$ & 0.240 & 0.160 \\
+$|$LIME surrogate $-$ model prediction$|$ & 0.097 & 0.067 \\
+SHAP absolute reconstruction error & $3.7\times10^{-9}$ & $2.4\times10^{-9}$ \\
+Top-3 agreement & 0.611 & 0.667 \\
+Directional agreement (29 of 30 rows defined) & 0.989 & 1.000 \\
+\bottomrule
+\end{tabular}
+\end{table}
+\textbf{Interpretation.}
+\begin{itemize}
+  \item \textbf{SHAP is exact.} Baseline plus the SHAP values reproduces the model output to about $10^{-9}$, which is floating-point rounding. This shows that the values add up, not that they are causal.
+  \item \textbf{LIME's local fit is usually weak.} The median $R^2$ is only 0.16: the local linear surrogate captures limited variation in the model's behaviour. Over the 50 supplementary rows, 38 have $R^2<0.3$ and only 3 exceed 0.5. $R^2$ and predicted risk have a sample correlation of 0.713; this association does not establish that LIME generally fits high-risk clients better. Low $R^2$ signals caution.
+  \item \textbf{LIME's surrogate can be far from the model.} On the 50 rows, 14 have a surrogate prediction more than 0.10 away from the model, the worst being 0.286 (test row 3318).
+  \item \textbf{The methods agree more than chance.} If two top-3 lists were drawn at random from 23 features, expected agreement would be $3/23\approx0.130$; observed 0.611 is about 4.7 times higher. This baseline is naive: a few repayment-status features dominate the model, so some overlap is expected from any reasonable explanation method.
+  \item \textbf{Directional agreement is almost trivial} (near 1.0): when both methods name the same feature they nearly always give it the same sign, but few features are shared, so we do not over-interpret it.
+\end{itemize}
+\textbf{Caveat on the sample.} Only 2 of the 30 primary rows and 6 of the 50 supplementary rows are real defaulters (6.7\% and 12\%, respectively, versus 22.12\% in the full data). Because $R^2$ correlates positively with predicted risk in this sample, the explanation sample's composition should be kept in mind when interpreting average fidelity.
+
+\subsection{Three representative cases}
+\begin{table}[H]
+\centering
+\caption{The three cases (test row numbers refer to positions in \texttt{X\_test.csv}).}\label{tab:cases}
+\small
+\begin{tabularx}{\linewidth}{lcccX}
+\toprule
+\textbf{Case} & \textbf{Row} & \textbf{Model prob.} & \textbf{LIME $R^2$} & \textbf{Top-3 agreement} \\
+\midrule
+1. High fidelity, strong agreement & 5314 & 0.756 & 0.50 & 3/3 \\
+2. Low fidelity & 5012 & 0.106 & 0.086 & 2/3 \\
+3. Disagreement & 2688 & 0.304 & 0.46 & 0/3 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\textbf{Case 1 -- high fidelity and strong agreement (row 5314).} The model predicts 0.756. LIME's $R^2$ is 0.503 and all three top features coincide: \ft{PAY_0}, \ft{PAY_2} and \ft{PAY_3}, each with a repayment-status value of 2. Directional agreement is 1.0. Even here, LIME's surrogate predicts 0.531, which is 0.226 below the model, so agreement on \emph{which} features matter does not mean LIME reproduces the model's \emph{probability}.
+
+\textbf{Case 2 -- low fidelity (row 5012).} The model probability is 0.106 and $R^2$ is 0.086, yet the surrogate prediction is close to the model's (gap 0.023), and both methods name \ft{PAY_0} and \ft{LIMIT_BAL} as their two largest features (top-3 agreement 2/3; the third features differ, \ft{BILL_AMT1} for LIME and \ft{PAY_AMT1} for SHAP). This example shows that a small prediction gap and low local $R^2$ can occur together; $R^2$ measures local fit, not whether the reported reasons are causally correct.
+
+\textbf{Case 3 -- substantial disagreement (row 2688).} Top-3 agreement is 0 and directional agreement is undefined (no shared top-three feature). LIME ranks \ft{PAY_0} first with weight $+0.223$, while SHAP gives \ft{PAY_0} $+0.022$ and ranks \ft{PAY_AMT3}, \ft{BILL_AMT1} and \ft{PAY_AMT4} highest. LIME's saved condition for this row is ``\ft{PAY_0} $>0$'', grouping this client's value of 1 with all larger values, whereas SHAP evaluates the exact value 1. The six \ft{BILL_AMT} features are correlated in the training data (pairwise correlations 0.803--0.952), which is a possible context for split importance, not a demonstrated cause of the LIME/SHAP difference.
+
+\subsection{LIME seed stability}
+For one observation (test row 2405, the first random draw, not hand-picked) we generated LIME explanations with five random seeds (0--4). \ft{PAY_0} was ranked first in all five seeds with mean weight 0.232 and standard deviation 0.003; the local $R^2$ stayed between 0.528 and 0.538. Ranks 2--5 swapped among \ft{PAY_2}--\ft{PAY_6}, whose weights ranged from 0.035 to 0.063. Thus the dominant feature is stable for this one above-typical-fidelity example, while the order of weaker features is not.
+
+\subsection{Additional explanation experiments}
+\begin{itemize}
+  \item \textbf{Multi-row stability.} We repeated the check on 10 test rows (5 defaulters, 5 non-defaulters), 10 seeds each, at the application's 5{,}000 samples. The top-3 \emph{set} was identical across all seeds for only 1 of 10 rows (none of the five defaulters), but the \emph{first-ranked} feature was identical in every row (top-1 stability 1.00) and the mean pairwise overlap of top-3 sets was 0.764. ``Identical set'' is a strict test: a single swap among near-equal features fails it.
+  \item \textbf{Number of LIME samples.} On the same 10-row sample and three seeds per row, top-3 overlap rose from 0.567 at 1{,}000 samples to 0.800 at 5{,}000 and 0.922 at 20{,}000, while mean $R^2$ was 0.236, 0.240 and 0.234, respectively. More samples improved ranking repeatability in this small check, not mean local fidelity; the app remains at 5{,}000 samples.
+  \item \textbf{Other LIME settings} (\ft{experiments/lime_sensitivity.csv}, first 30 rows): with 3 versus 9 categorical features, median $R^2$ was 0.168 versus 0.142 and mean top-3 agreement was 0.589 for both. With 3 categorical features, kernel widths default/1/2 gave median $R^2$ 0.168/0.203/0.174; disabling discretisation raised median $R^2$ to 0.498 but increased median prediction gap to 0.153 and lowered mean top-3 agreement to 0.456, so that $R^2$ is measured on a different representation and is not a like-for-like improvement. The deployed explainer keeps LIME's default settings, which were not tuned after seeing results.
+\end{itemize}
+
+% =====================================================
+\section{Application and Deployment}\label{sec:app}
+
+\subsection{Interface design}
+The application is a Streamlit page (\ft{app/streamlit_app.py}) for non-technical users; Figures~\ref{fig:app_form}--\ref{fig:app_agreement} show one live example (not a test-row case selected for the 30-row explanation evaluation). The displayed profile has a 140{,}000 credit limit, is for a female university-educated, single 34-year-old, and has repayment code 0 across the shown repayment months. The resulting prediction is shown and interpreted in the following screenshots.
+\begin{itemize}
+  \item \textbf{Input form.} The client-profile fields (credit limit, sex, education, marital status and age) appear above three tabs: repayment status, bill amounts and amounts paid. Each tab contains six inputs; code-valued fields use dropdowns and amounts use number inputs. Inputs default to the training-data medians. A button fills the form with a randomly sampled row from the test set.
+  \item \textbf{Validation.} Sex maps 1 to Male and 2 to Female; education codes 1--4 and marriage codes 1--3 use labelled dropdowns. Repayment-status dropdowns offer codes -2 through 8. Age is bounded by the training range (21--75); credit limit has a widget minimum of 1, payment amounts have a minimum of 0, and bill amounts have no widget min/max. Credit limit, bill and payment amounts outside their respective training ranges trigger a warning that the prediction may be unreliable.
+  \item \textbf{Prediction.} Predicted class and both class probabilities. The page notes that at the 0.5 threshold only about 36\% of true defaults are caught, so ``No default'' does not mean ``safe''.
+  \item \textbf{Explanations.} A LIME plot and a SHAP plot with original feature names, the LIME diagnostics ($R^2$, black-box and surrogate predictions), the SHAP diagnostics (baseline, reconstructed output, absolute error, scale), top-3 and directional agreement, and a full 23-feature table.
+  \item \textbf{Plain-language interpretation} written for non-experts, which adds extra cautions automatically when LIME's $R^2$ is low, the surrogate is far from the model, or the methods disagree, and always lists the limitations.
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=0.42\textheight,keepaspectratio]{app_form.png}
+\caption{Input form: client profile above the tabs for repayment status, bill amounts and amounts paid.}
+\label{fig:app_form}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=0.45\textheight,keepaspectratio]{app_prediction.png}
+\caption{Prediction (class and both probabilities) and the plain-language interpretation.}
+\label{fig:app_prediction}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=0.5\textheight,keepaspectratio]{app_explanations.png}
+\caption{LIME and SHAP contribution plots (probability scale) for the live example.}
+\label{fig:app_explanations}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=0.5\textheight,keepaspectratio]{app_explanation_diagnostics.png}
+\caption{The live example's diagnostic values: LIME $R^2=0.138$, surrogate prediction $0.1544$, black-box probability $0.0697$, and SHAP reconstruction error $6.34\times10^{-9}$.}
+\label{fig:app_diagnostics}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=0.45\textheight,keepaspectratio]{app_agreement.png}
+\caption{Agreement between LIME and SHAP (top-3 and directional agreement) and the limitations shown to the user.}
+\label{fig:app_agreement}
+\end{figure}
+
+\subsection{Deployment architecture and MLOps}
+\begin{itemize}
+  \item \textbf{Hosting:} Streamlit Community Cloud builds the app directly from the GitHub \ft{main} branch (main file \ft{app/streamlit_app.py}, Python 3.11).
+  \item \textbf{No retraining in the app.} The application loads saved artifacts only: \ft{model.joblib}, \ft{lime_explainer.pkl}, \ft{shap_explainer.pkl}, \ft{X_train.csv}, \ft{X_train_bg.csv} and \ft{features.json}. The app and \ft{src/explain.py} contain no \texttt{.fit(} or \texttt{RandomizedSearchCV} calls. Hyperparameter fitting/search occurs in \ft{src/train.py} and \ft{src/advanced_experiments.py}; \ft{src/adv\_experiments2.py} runs fixed-parameter CV/OOF experiments but does not save a replacement production model.
+  \item \textbf{Versioned dependencies.} \ft{requirements.txt} pins versions (e.g.\ scikit-learn 1.9.1, LightGBM 4.7.0, SHAP 0.51.0, LIME 0.2.0.1, NumPy 2.4.6, pandas 3.1.2, XGBoost 3.2.0); \ft{packages.txt} installs the system library \texttt{libgomp1} that LightGBM needs on Linux. Pinning matters because saved models and pickled explainers load reliably only with the library versions that created them.
+  \item \textbf{Reproducibility.} One seed (42) is used for the split, the searches and the evaluation sample. Experiment records are kept in \ft{experiments/}, and \ft{README.md} and Appendix~\ref{app:repro} list the commands. Extended-experiment CSVs are appended with a \texttt{run\_id}, so analyses must filter on the latest run.
+  \item \textbf{Collaboration.} Work was done on branches and merged through pull requests (\#1 explainers and evaluation, \#2 application).
+\end{itemize}
+
+\subsection{Deployment challenges and how we solved them}
+\begin{itemize}
+  \item \textbf{Wrong Python version on the cloud.} The first deployment ran on Python 3.14 instead of 3.11 and crashed with a segmentation fault. The Python version can only be chosen when an app is created, so we deleted and recreated the app with 3.11 under Advanced settings; it then ran. We believe the version mismatch with the pinned numerical libraries and saved explainers was the cause, but we did not isolate it further.
+  \item \textbf{Corrupted \ft{requirements.txt}.} In Windows PowerShell, \texttt{pip freeze > requirements.txt} wrote the file in UTF-16, which appeared as unreadable characters and would break the cloud build. We regenerated it with ASCII encoding (\texttt{pip freeze | Out-File -Encoding ascii requirements.txt}).
+  \item \textbf{Missing system library.} LightGBM needs \texttt{libgomp1} on Linux, which we added in \ft{packages.txt}.
+  \item \textbf{Version-sensitive pickles.} Pickled explainers can fail to load with different library versions, so we pinned versions and checked that all artifacts load with the installed packages before deploying.
+  \item \textbf{Experiment CSV schema.} One extended run produced inconsistent columns in an output CSV; we repaired and revalidated it and reran the script, so results should be read for the latest \texttt{run\_id} only.
+\end{itemize}
+
+% =====================================================
+\section{Limitations and Future Work}\label{sec:limits}
+\begin{itemize}
+  \item \textbf{Old, regional data.} The data are from one Taiwanese bank in 2005; the model may not transfer to other times or markets.
+  \item \textbf{Fairness.} \ft{SEX}, \ft{EDUCATION}, \ft{MARRIAGE} and \ft{AGE} are sensitive attributes. Removing the first three cost only 0.001 CV AUC, so they are not needed for accuracy. We did not run a group-wise fairness analysis (AUC and error rates per group); this is future work.
+  \item \textbf{Low recall at the default threshold} (0.36 at 0.5). The threshold analysis shows the trade-off, but the deployed app keeps 0.5.
+  \item \textbf{Explanations are approximate.} LIME's fidelity is often low and its weaker-feature ranking is unstable at 5{,}000 samples; SHAP is exact for the model but depends on the background data and splits importance among correlated features. Both describe the model's behaviour, not causes in the real world.
+  \item \textbf{Evaluation sample.} The 30 (and 50) explanation rows are few and contain few real defaulters; the multi-row stability check uses only 10 rows.
+  \item \textbf{Statistical evidence.} All comparisons use one train/test split and one five-fold assignment. The paired test-AUC bootstrap interval for XGBoost minus LightGBM includes zero, but is conditional on this split and the fitted models; it does not measure split-to-split or training variability. We did not run a separate formal hypothesis test. The winning CV AUC is the maximum over many trials and is slightly optimistic.
+  \item \textbf{Probability calibration not fully assessed.} Brier score and log loss were recorded for the exploratory comparison of the original and engineered models, but we did not produce a calibration curve or assess calibration reliability across risk ranges.
+  \item \textbf{Search design.} The extended-search estimator leaves \texttt{subsample\_freq} at its default 0. LightGBM documents this as disabling bagging, so the sampled \texttt{subsample} dimension did not affect those trials. The tree-depth and leaf-count grids also include some combinations that cannot use all leaves. Early stopping and a nested CV were not used.
+  \item \textbf{Further modeling work.} Engineered features improved fixed-parameter CV AUC by at most 0.0022. The CV-best variant had a +0.0031 AUC difference on the previously used test split, but its paired interval included zero; this is exploratory, not independent confirmation, and it was not promoted. The single MLP configuration scored below LightGBM and was not tuned. The learning curve continued to rise modestly, so a larger, representative dataset may help. Any future engineered-feature model would require explanations that clearly map derived features back to the original inputs.
+\end{itemize}
+
+% =====================================================
+\section{Links and Team Notes}\label{sec:team}
+
+\subsection{Links}
+\begin{itemize}
+  \item Deployed application: \url{https://iml-credit-default-aleesha.streamlit.app}
+  \item GitHub repository: \url{https://github.com/aleeshakashif16-afk/iml-project2-explainable-credit}
+\end{itemize}
+The application runs on Streamlit Community Cloud's free tier. If it has been idle it may show a ``wake up'' button and take about a minute to start; after that, press ``Predict and explain'' to see the explanations.
+
+\subsection{Individual contributions}
+\begin{table}[H]
+\centering
+\begin{tabularx}{\linewidth}{lX}
+\toprule
+\textbf{Member} & \textbf{Contribution} \\
+\midrule
+Aleesha Kashif & Repository and environment setup; data cleaning and train/test split; training pipeline, baseline and black-box models, tuning and model selection; saved artifacts; extended modelling experiments; deployment on Streamlit Community Cloud (together with Maria); modelling and deployment sections of the report. \\
+Younus Javed & LIME and SHAP explanation functions and saved explainers; evaluation on random test observations, case analyses and seed-stability check (\ft{src/evaluate.py} and related scripts); Streamlit application (\ft{app/streamlit_app.py}); EDA notebook and figure (\ft{notebooks/eda.ipynb}). \\
+Maria Adnan & README (setup and reproduction instructions); testing the application and repository from a fresh clone; deployment on Streamlit Community Cloud (together with Aleesha); assembly and formatting of the final report. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Declaration of AI tools used}
+We used AI tools and state below what they did and what we did ourselves.
+\begin{itemize}
+  \item \textbf{Aleesha Kashif} used GitHub Copilot in VS Code, which generated most of the code for the training pipeline and the experiment scripts (\ft{src/train.py}, \ft{src/advanced_experiments.py}, \ft{src/adv_experiments2.py}), and Claude (Anthropic) for project planning, reviewing code and results against the handout, explaining results, troubleshooting (the \ft{requirements.txt} encoding problem and the cloud Python-version crash) and drafting text, including an initial draft of this report and the README.
+  \item \textbf{Younus Javed} used Claude, and no other AI tool, to help write and review the explainer, evaluation, application and EDA code.
+  \item \textbf{Maria Adnan} used Claude and GitHub Copilot in her work on the README, testing, report assembly and deployment. The README and report drafts were assembled into their final form by her.
+  \item \textbf{What we did ourselves:} we ran training, evaluation, the app and the deployment on our own machines and on Streamlit Cloud; checked outputs against the saved result files (leakage checks, test metrics, app diagnostics); chose the dataset, the final model and the evaluation sample; and made the deployment decisions. Each member reviewed the parts listed in the contributions table above and can explain them.
+  \item AI-generated code and text may contain errors; all numbers in this report come from files in \ft{experiments/} and \ft{artifacts/}.
+\end{itemize}
+
+% =====================================================
+\appendix
+\section{Reproducing the Project}\label{app:repro}
+Requires Python 3.11. Run from the repository root. Create a fresh virtual environment and install the pinned versions, because the saved \texttt{.joblib} and \texttt{.pkl} artifacts are version-sensitive.
+\begin{lstlisting}
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1     # Windows PowerShell (macOS/Linux: source .venv/bin/activate)
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+
+python src/train.py              # split, tuning, model selection, test metrics
+python src/build_explainers.py   # saves LIME and SHAP explainers
+python src/evaluate.py           # 50-row explanation evaluation, cases, stability
+python src/sensitivity.py        # optional: LIME setting comparisons
+python src/advanced_experiments.py   # optional: extended 50-trial search etc.
+python src/adv_experiments2.py       # optional: ablations, thresholds, LIME samples
+python src/advanced_experiments3.py  # optional: bootstrap, engineered features, MLP, learning curve
+python src/evaluate_engineered_test.py  # optional: one-time test evaluation of engineered features
+
+streamlit run app/streamlit_app.py
+\end{lstlisting}
+Delete \ft{experiments/results.csv} before rerunning \ft{train.py}, since results are appended.
+
+\section{Experiment Files}
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{5.6cm}X}
+\toprule
+\textbf{File (in \ft{experiments/})} & \textbf{Content} \\
+\midrule
+\ft{results.csv} & Best parameters and CV AUC per model (original search) \\
+\ft{test_metrics.json}, \ft{test_metrics_all.json} & Test metrics: final model; all four models \\
+\ft{all_trials.csv} & All 200 trials of the extended search, with per-fold train/validation AUC \\
+\ft{advanced_model_summary.csv} & Best extended-search trial per model \\
+\ft{advanced_threshold_analysis.csv} & Out-of-fold F1 threshold and test metrics \\
+\ft{agreement_chance_baseline.csv} & Chance level of top-3 agreement \\
+\ft{explanation_eval.csv} & Per-observation LIME/SHAP diagnostics for the 50 sampled rows \\
+\ft{explanation_summary.csv} & Mean/median summaries for the first 30 and all 50 sampled observations \\
+\ft{case_analysis.csv} & Feature-level LIME and SHAP values for the three cases \\
+\ft{lime_seed_stability.csv} & One-row, five-seed LIME stability \\
+\ft{lime_sensitivity.csv} & LIME setting comparisons \\
+\ft{lime_multirow_stability*.csv} & Ten-row, ten-seed top-3 stability \\
+\ft{adv2_cv_comparisons.csv} & Ablations, cleaning variants, one-hot PAY, class weights \\
+\ft{adv2_threshold_rules.csv}, \ft{adv2_oof_predictions.csv} & Threshold rules and the out-of-fold predictions they use \\
+\ft{adv2_data_checks.csv} & Duplicate and invalid-code checks \\
+\ft{adv2_lime_*.csv} & LIME stability metrics and sample-size experiment \\
+\ft{adv3_test_auc_bootstrap.csv} & Test AUCs and 95\% stratified bootstrap confidence intervals \\
+\ft{adv3_auc_pairwise_bootstrap.csv} & Paired bootstrap confidence intervals for test AUC differences \\
+\ft{adv3_test_model_metrics.csv}, \ft{adv3_test_predictions.csv} & Fixed-model test metrics and probabilities used by the bootstrap \\
+\ft{adv3_feature_engineering.csv} & Fixed-parameter CV results for engineered feature variants \\
+\ft{adv3_mlp_cv.csv} & Five-fold CV result for the exploratory MLP configuration \\
+\ft{adv3_learning_curve.csv} & Fixed-LightGBM train and validation AUC at four training sizes \\
+\ft{explainability_notes.md} & Written notes on the explanation results \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Supplementary Explanation Results (All 50 Observations)}\label{app:50}
+\begin{table}[H]
+\centering
+\begin{tabular}{lcc}
+\toprule
+\textbf{Metric} & \textbf{Mean} & \textbf{Median} \\
+\midrule
+LIME local fidelity $R^2$ & 0.218 & 0.160 \\
+$|$LIME surrogate $-$ model prediction$|$ & 0.083 & 0.048 \\
+SHAP absolute reconstruction error & $4.2\times10^{-9}$ & $3.7\times10^{-9}$ \\
+Top-3 agreement & 0.653 & 0.667 \\
+Directional agreement (49 of 50 rows defined) & 0.986 & 1.000 \\
+\bottomrule
+\end{tabular}
+\end{table}
+Distribution of top-3 agreement over the 50 rows: 0/3 in 1 row, 1/3 in 11, 2/3 in 27, 3/3 in 11. The largest SHAP reconstruction error is $1.2\times10^{-8}$. Directional agreement is undefined for row 2688 (no shared feature) and equals 1.0 in 47 of the 49 defined rows.
+
+% =====================================================
+\begin{thebibliography}{99}
+\bibitem{uci350} I.-C. Yeh. Default of Credit Card Clients [Dataset]. UCI Machine Learning Repository, 2009. \url{https://doi.org/10.24432/C55S3H}. Licence: CC BY 4.0.
+\bibitem{yeh2009} I.-C. Yeh and C.-H. Lien. The comparisons of data mining techniques for the predictive accuracy of probability of default of credit card clients. \emph{Expert Systems with Applications}, 36(2):2473--2480, 2009. \url{https://doi.org/10.1016/j.eswa.2007.12.020}.
+\bibitem{ribeiro2016} M.~T. Ribeiro, S. Singh and C. Guestrin. ``Why should I trust you?'' Explaining the predictions of any classifier. In \emph{Proc.\ 22nd ACM SIGKDD International Conference on Knowledge Discovery and Data Mining (KDD)}, pages 1135--1144, 2016. \url{https://doi.org/10.1145/2939672.2939778}.
+\bibitem{lundberg2017} S.~M. Lundberg and S.-I. Lee. A unified approach to interpreting model predictions. In \emph{Advances in Neural Information Processing Systems 30 (NIPS 2017)}, pages 4765--4774, 2017.
+\bibitem{lundberg2020} S.~M. Lundberg, G. Erion, H. Chen, A. DeGrave, J.~M. Prutkin, B. Nair, R. Katz, J. Himmelfarb, N. Bansal and S.-I. Lee. From local explanations to global understanding with explainable AI for trees. \emph{Nature Machine Intelligence}, 2(1):56--67, 2020. \url{https://doi.org/10.1038/s42256-019-0138-9}.
+\bibitem{ke2017} G. Ke, Q. Meng, T. Finley, T. Wang, W. Chen, W. Ma, Q. Ye and T.-Y. Liu. LightGBM: A highly efficient gradient boosting decision tree. In \emph{Advances in Neural Information Processing Systems 30 (NIPS 2017)}, pages 3146--3154, 2017.
+\bibitem{chen2016} T. Chen and C. Guestrin. XGBoost: A scalable tree boosting system. In \emph{Proc.\ 22nd ACM SIGKDD International Conference on Knowledge Discovery and Data Mining (KDD)}, pages 785--794, 2016. \url{https://doi.org/10.1145/2939672.2939785}.
+\bibitem{breiman2001} L. Breiman. Random forests. \emph{Machine Learning}, 45(1):5--32, 2001. \url{https://doi.org/10.1023/A:1010933404324}.
+\bibitem{bergstra2012} J. Bergstra and Y. Bengio. Random search for hyper-parameter optimization. \emph{Journal of Machine Learning Research}, 13:281--305, 2012.
+\bibitem{pedregosa2011} F. Pedregosa, G. Varoquaux, A. Gramfort, V. Michel, B. Thirion, O. Grisel, M. Blondel, P. Prettenhofer, R. Weiss, V. Dubourg, J. Vanderplas, A. Passos, D. Cournapeau, M. Brucher, M. Perrot and {\'E}. Duchesnay. Scikit-learn: Machine learning in Python. \emph{Journal of Machine Learning Research}, 12:2825--2830, 2011.
+\end{thebibliography}
+
+\end{document}
